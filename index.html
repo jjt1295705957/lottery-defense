@@ -909,6 +909,8 @@
       roundTimer: 25,
       maxRoundTimer: 25,
       spawnQueue: 0,
+      roundTotal: 0,
+      spawnInterval: 0.52,
       spawnCooldown: 0,
       minerals: 5,
       gas: 1,
@@ -1284,11 +1286,15 @@
     function startRound(r) {
       state.round = r;
       state.spawnQueue = getRoundEnemyCount(r);
+      state.roundTotal = state.spawnQueue;
       state.spawnCooldown = 0.18;
 
       let dur = config.mode === 'eternal' ? 28 : 25;
       if (hasSub('DT')) dur *= 0.7;
       if (hasSub('HY') || config.mode === 'rush') dur *= 0.65;
+      // 전체 적이 시간 안에 모두 등장하도록 출현 간격 자동 조절 (등장에 시간의 55%까지만 사용)
+      const baseInt = config.mode === 'rush' ? 0.24 : (r >= 115 ? 0.35 : 0.52);
+      state.spawnInterval = Math.min(baseInt, (dur * 0.55) / Math.max(1, state.roundTotal));
       state.maxRoundTimer = dur;
       state.roundTimer = dur;
       updateHud();
@@ -1777,11 +1783,11 @@
 
       if (state.spawnQueue > 0) {
         state.spawnCooldown -= simDt;
-        if (state.spawnCooldown <= 0) {
+        let guard = 0;
+        while (state.spawnQueue > 0 && state.spawnCooldown <= 0 && guard++ < 200) {
           spawnEnemy();
           state.spawnQueue--;
-          const interval = config.mode === 'rush' ? 0.24 : (state.round >= 115 ? 0.35 : 0.52);
-          state.spawnCooldown = interval;
+          state.spawnCooldown += state.spawnInterval;
         }
       }
 
@@ -2566,7 +2572,7 @@
       document.getElementById('hudWaveState').textContent = state.spawnQueue > 0 ? '소환중' : '교전중';
 
       const activeEnemies = state.enemies.length + state.spawnQueue;
-      document.getElementById('hudEnemyCount').textContent = `적 ${activeEnemies}/40`;
+      document.getElementById('hudEnemyCount').textContent = `적 ${activeEnemies}/${state.roundTotal || 0}`;
       document.getElementById('hudTimer').textContent = `${Math.max(0, state.roundTimer).toFixed(1)}s`;
       document.getElementById('hudMinerals').textContent = state.minerals;
       document.getElementById('hudGas').textContent = state.gas;
