@@ -1281,6 +1281,9 @@
         speed: stats.speed,
         slowTimer: 0,
         hitFlash: 0,
+        stagger: 0, pushCd: 0, pushBack: 0,
+        spdMul: 0.9 + Math.random() * 0.22,
+        wobPh: Math.random() * 6.28, wobHz: 1.4 + Math.random() * 1.6, age: 0,
         isFruit,
         vis
       });
@@ -1322,6 +1325,12 @@
       const dmg = Math.max(1, Math.round(rawDmg * armorMult));
       en.hp -= dmg;
       en.hitFlash = 0.09;
+      // 맞은 몬스터는 휘청이며 처지고(감속+약간 밀림), 안 맞은 몬스터는 그대로 전진
+      en.stagger = 0.4;
+      if (en.pushCd <= 0) {
+        en.pushBack = Math.min((en.pushBack || 0) + 5, 14);
+        en.pushCd = 0.18;
+      }
 
       if (isCrit && state.floatTexts.length < 22) {
         state.floatTexts.push({ x: en.x, y: en.y - 14, text: `${dmg}!`, color: '#fde047', life: 0.5 });
@@ -1801,11 +1810,20 @@
         const en = state.enemies[i];
         if (en.slowTimer > 0) en.slowTimer -= simDt;
         if (en.hitFlash > 0) en.hitFlash -= simDt;
+        if (en.stagger > 0) en.stagger -= simDt;
+        if (en.pushCd > 0) en.pushCd -= simDt;
+        en.age += simDt;
 
         const p0 = wps[en.wpIdx];
         const p1 = wps[(en.wpIdx + 1) % 4];
         const segLen = Math.max(1, Math.hypot(p1.x - p0.x, p1.y - p0.y));
-        const spd = en.speed * (en.slowTimer > 0 ? 0.45 : 1.0);
+        let spd = en.speed * en.spdMul * (en.slowTimer > 0 ? 0.45 : 1.0) * (en.stagger > 0 ? 0.3 : 1.0);
+        if (en.pushBack > 0.1) {            // 피격 시 뒤로 살짝 밀림
+          const pb = Math.min(en.pushBack, 40 * simDt);
+          en.pushBack -= pb;
+          en.segT -= pb / segLen;
+          if (en.segT < 0) en.segT = 0;
+        }
 
         en.segT += (spd * simDt) / segLen;
         if (en.segT >= 1) {
@@ -1816,10 +1834,12 @@
         const c1 = wps[(en.wpIdx + 1) % 4];
         en.x = c0.x + (c1.x - c0.x) * en.segT;
         en.y = c0.y + (c1.y - c0.y) * en.segT;
-        if (en.lat) {
+        {
+          const half = arena.trackBand * 0.42;
+          const lat = Math.max(-half, Math.min(half, (en.lat || 0) + Math.sin(en.age * en.wobHz + en.wobPh) * arena.trackBand * 0.1));
           const dx = c1.x - c0.x, dy = c1.y - c0.y, dl = Math.max(1, Math.hypot(dx, dy));
-          en.x += (-dy / dl) * en.lat;
-          en.y += (dx / dl) * en.lat;
+          en.x += (-dy / dl) * lat;
+          en.y += (dx / dl) * lat;
         }
       }
 
