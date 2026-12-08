@@ -909,6 +909,8 @@
       roundTimer: 25,
       maxRoundTimer: 25,
       spawnQueue: 0,
+      roundTotal: 0,
+      spawnInterval: 0.52,
       spawnCooldown: 0,
       minerals: 5,
       gas: 1,
@@ -1214,11 +1216,12 @@
 
     function getEnemyStats(round) {
       const diff = getDiff();
-      const baseHp = 45 + Math.pow(round, 1.58) * 16;
-      const armor = round > 160 ? Math.floor((round - 160) * 0.6) : (config.mode === 'tower' ? 15 : 0);
+      // 후반으로 갈수록 체력이 더 가파르게 + 10라운드마다 단계 상승
+      const baseHp = (45 + Math.pow(round, 1.58) * 16) * (1 + round * 0.012) * (1 + Math.floor(round / 10) * 0.06);
+      const armor = (round > 160 ? 49 + Math.floor((round - 160) * 0.6) : Math.max(0, Math.floor((round - 20) * 0.35))) + (config.mode === 'tower' ? 15 : 0);
       const shield = round > 136 ? Math.floor(baseHp * 0.25) : 0;
 
-      let speed = 56 + Math.min(60, round * 0.22);
+      let speed = 56 + Math.min(90, round * 0.30);
       speed *= (1 + diff.spd);
       if (hasSub('DT')) speed *= 1.15;
       if (hasSub('RP')) speed *= 1.30;
@@ -1246,7 +1249,7 @@
       { key: 'watermelon', color: '#16a34a', leaf: '#ef4444' }
     ];
 
-    function spawnEnemy() {
+    function spawnEnemy(k = 0, g = 1) {
       const wps = arena.waypoints;
       if (wps.length < 4) return;
 
@@ -1265,11 +1268,13 @@
 
       const p0 = wps[wpIdx];
       const p1 = wps[(wpIdx + 1) % 4];
+      if (g > 1) segT += (k % 2) * (14 / Math.max(1, Math.hypot(p1.x - p0.x, p1.y - p0.y)));
       state.enemies.push({
         x: p0.x + (p1.x - p0.x) * segT,
         y: p0.y + (p1.y - p0.y) * segT,
         wpIdx,
         segT,
+        lat: g > 1 ? (k - (g - 1) / 2) * Math.max(6, arena.trackBand * 0.26) : 0,
         hp: stats.maxHp,
         maxHp: stats.maxHp,
         armor: stats.armor,
@@ -1284,11 +1289,15 @@
     function startRound(r) {
       state.round = r;
       state.spawnQueue = getRoundEnemyCount(r);
+      state.roundTotal = state.spawnQueue;
       state.spawnCooldown = 0.18;
 
       let dur = config.mode === 'eternal' ? 28 : 25;
       if (hasSub('DT')) dur *= 0.7;
       if (hasSub('HY') || config.mode === 'rush') dur *= 0.65;
+      // 전체 적이 시간 안에 모두 등장하도록 출현 간격 자동 조절 (등장에 시간의 55%까지만 사용)
+      const baseInt = config.mode === 'rush' ? 0.24 : (r >= 115 ? 0.35 : 0.52);
+      state.spawnInterval = Math.min(baseInt, (dur * 0.55) / Math.max(1, state.roundTotal));
       state.maxRoundTimer = dur;
       state.roundTimer = dur;
       updateHud();
@@ -1777,11 +1786,13 @@
 
       if (state.spawnQueue > 0) {
         state.spawnCooldown -= simDt;
-        if (state.spawnCooldown <= 0) {
-          spawnEnemy();
-          state.spawnQueue--;
-          const interval = config.mode === 'rush' ? 0.24 : (state.round >= 115 ? 0.35 : 0.52);
-          state.spawnCooldown = interval;
+        let guard = 0;
+        while (state.spawnQueue > 0 && state.spawnCooldown <= 0 && guard++ < 100) {
+          // 3~4마리씩 뭉쳐서 나오고, 다음 무리까지 간격을 둠
+          const g = Math.min(state.spawnQueue, Math.random() < 0.5 ? 3 : 4);
+          for (let k = 0; k < g; k++) spawnEnemy(k, g);
+          state.spawnQueue -= g;
+          state.spawnCooldown += state.spawnInterval * g;
         }
       }
 
@@ -1805,6 +1816,11 @@
         const c1 = wps[(en.wpIdx + 1) % 4];
         en.x = c0.x + (c1.x - c0.x) * en.segT;
         en.y = c0.y + (c1.y - c0.y) * en.segT;
+        if (en.lat) {
+          const dx = c1.x - c0.x, dy = c1.y - c0.y, dl = Math.max(1, Math.hypot(dx, dy));
+          en.x += (-dy / dl) * en.lat;
+          en.y += (dx / dl) * en.lat;
+        }
       }
 
       const rune = getRune();
@@ -2566,7 +2582,7 @@
       document.getElementById('hudWaveState').textContent = state.spawnQueue > 0 ? '소환중' : '교전중';
 
       const activeEnemies = state.enemies.length + state.spawnQueue;
-      document.getElementById('hudEnemyCount').textContent = `적 ${activeEnemies}/40`;
+      document.getElementById('hudEnemyCount').textContent = `적 ${activeEnemies}/${state.roundTotal || 0}`;
       document.getElementById('hudTimer').textContent = `${Math.max(0, state.roundTimer).toFixed(1)}s`;
       document.getElementById('hudMinerals').textContent = state.minerals;
       document.getElementById('hudGas').textContent = state.gas;
